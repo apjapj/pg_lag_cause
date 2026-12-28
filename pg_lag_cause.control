@@ -1,0 +1,5 @@
+# pg_lag_cause extension
+comment = 'Why is the standby behind?'
+default_version = '0.1.0'
+relocatable = false
+trusted = false

@@ -1,0 +1,9 @@
+id=slot-disconnected
+class=diagnosis
+found=Stage 2 primary-side review, 2026-11-05
+fixed=0.1.0
+test=test/01_primary.sql
+detail=The primary-side branch requires an inactive physical slot and no walsender. The patch
+       removes the slot condition, so a disconnected standby is silently treated as caught up.
+       test/01_primary.sql creates an inactive slot and asserts the certain row, so the patched
+       tree must fail.

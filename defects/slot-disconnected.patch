@@ -1,0 +1,12 @@
+--- a/pg_lag_cause--0.1.0.sql
++++ b/pg_lag_cause--0.1.0.sql
+@@ -82,8 +82,7 @@
+         -- Primary side. A physical slot with no sender is the only certain disconnected signal;
+         -- no slot and no sender may simply mean this primary never had a standby.
+         IF NOT EXISTS (SELECT 1 FROM pg_stat_replication)
+-           AND EXISTS (SELECT 1 FROM pg_replication_slots
+-                        WHERE slot_type = 'physical' AND NOT active) THEN
++           AND false THEN
+             SELECT string_agg(slot_name, ', ' ORDER BY slot_name)
+               INTO evidence_text
+               FROM pg_replication_slots

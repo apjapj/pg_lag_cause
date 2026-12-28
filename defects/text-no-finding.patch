@@ -1,0 +1,17 @@
+--- a/pg_lag_cause--0.1.0.sql
++++ b/pg_lag_cause--0.1.0.sql
+@@ -272,13 +272,7 @@
+ LANGUAGE sql
+ STABLE
+ AS $fn$
+-    SELECT coalesce(
+-        (SELECT string_agg(
+-                    format('%s. %s [%s, %s]: %s',
+-                           r.rank, r.cause, r.side, r.certainty, r.detail),
+-                    E'\n' ORDER BY r.rank)
+-           FROM @extschema@.lag_cause() r),
+-        'no finding: this node is caught up');
++    SELECT 'no finding: this node is caught up'::text;
+ $fn$;
+ 
+ REVOKE ALL ON FUNCTION @extschema@.lag_cause_lock_tree_state() FROM PUBLIC;
