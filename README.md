@@ -2,6 +2,8 @@
 
 **Why is the standby behind?**
 
+![Terminal output of pg_lag_cause on a PostgreSQL 18 primary and standby: the primary sees WAL written but not replayed, the standby names the cause, replay is paused, and the resume command is printed with its cost.](https://github.com/apjapj/pg_incident_watch/raw/main/images/pg_lag_cause.png)
+
 pg_lag_cause tells you why a physical standby is behind, worst cause first, from the node you run it
 on. On the primary it reads the sending and slot state; on the standby it reads replay, the WAL
 receiver, recovery conflicts, long queries and the locks that block replay. Each row says which side
