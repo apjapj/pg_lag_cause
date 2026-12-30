@@ -1,5 +1,5 @@
 EXTENSION = pg_lag_cause
-DATA      = pg_lag_cause--0.1.0.sql
+DATA      = pg_lag_cause--0.2.0.sql pg_lag_cause--0.1.0--0.2.0.sql previous/pg_lag_cause--0.1.0.sql
 PGFILEDESC = "pg_lag_cause - why is the standby behind?"
 
 PG_CONFIG = pg_config

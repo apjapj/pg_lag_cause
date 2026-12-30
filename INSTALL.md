@@ -50,7 +50,7 @@ psql -f scripts/sql/uninstall.sql
 
 ## Grants matrix
 
-0.1.0 creates two readers, a command function and an internal pg_lock_tree state probe that the
+0.2.0 creates two readers, a command function and an internal pg_lock_tree state probe that the
 readers call. The command function prints a statement; it never runs one.
 
 | Object | Grant | Why | Without it |
@@ -61,12 +61,22 @@ readers call. The command function prints a statement; it never runs one.
 | `lag_cause_command()` | `EXECUTE` to the reader role | the least destructive proved statement and its cost; it never runs | refused |
 | the same functions on the standby | the same `EXECUTE` grant, arriving through WAL | the standby must be queried directly | refused |
 | `pg_read_all_stats` | reader role, optional | other sessions' details and the replication details the report needs | masked rows say `not measured` with the reason; the function does not claim caught up or a stopped receiver |
-| tables and write grants | none | v0.1 has no table, sampler or alert state and writes nothing | not applicable |
+| tables and write grants | none | there is no table, sampler or alert state; nothing is written | not applicable |
 
 No extension-owned table or function may be readable or writable by `PUBLIC`. The grant test creates
 a reader role, proves an explicit `EXECUTE` grant works, proves the default `PUBLIC` grant is revoked,
 proves a role with no grant is refused, and proves nothing is `SECURITY DEFINER`. Everything runs with
-the caller's rights. The tool never writes a table and never runs a statement.
+the caller's rights. Every function pins `search_path = pg_catalog, pg_temp`, so the caller's path
+cannot redirect its catalog calls. The tool never writes a table and never runs a statement.
+
+## Upgrade
+
+```sql
+ALTER EXTENSION pg_lag_cause UPDATE;
+```
+
+Run it on the primary; the standby receives it through WAL. The update keeps every grant. Update
+from 0.1.0 soon: its functions run with the caller's `search_path` (see the CHANGELOG).
 
 ## Uninstall
 

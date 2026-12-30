@@ -1,6 +1,6 @@
---- a/pg_lag_cause--0.1.0.sql
-+++ b/pg_lag_cause--0.1.0.sql
-@@ -317,7 +317,7 @@
+--- a/pg_lag_cause--0.2.0.sql
++++ b/pg_lag_cause--0.2.0.sql
+@@ -549,7 +549,7 @@
                FROM pg_replication_slots
               WHERE slot_type = 'physical' AND NOT active;
              command := slot_command;
@@ -8,4 +8,4 @@
 +            cost := 'none';
              certainty := 'certain';
              detail := 'the slot is inactive and no walsender is connected; restart the standby, or use this statement only if it is gone for good';
-         ELSIF r.cause = 'network or standby write' THEN
+         ELSIF r.cause = 'replay is paused' THEN

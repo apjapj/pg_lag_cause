@@ -5,7 +5,7 @@
 # -R in this job's own container. Each fixture uses its own temporary directories and ports and is
 # removed by exact path; nothing is pruned and no object is selected by pattern.
 #
-# S0 to S6 and S11 to S13 are proved here. S7 to S10 are measured by the external family fixtures;
+# S0 to S6, S11 to S13 and S15 to S18 are proved here. S7 to S10 are measured by the external family fixtures;
 # without FAMILY_FIXTURES_DIR this script only points at docs/s7-s10-evidence.md. It does not print a
 # pass for those fixtures.
 set -euo pipefail
@@ -329,6 +329,180 @@ expect_eq "$(q "$s4" "SELECT certainty FROM lag_cause() WHERE cause = 'replay co
 expect_eq "$(q "$s4" "SELECT count(*) FROM lag_cause_command() WHERE cause = 'replay conflicts have occurred' AND command IS NOT NULL")" \
     "0" "S6 a past event has no command"
 pass "S6 replay conflict"
+stop_clusters
+
+# ---------------------------------------------------------------- P9: S15 paused replay (0.2.0)
+p9=$((57000 + major_num * 10 + 8))
+s9=$((p9 + 1))
+start_primary "$base/p9" "$p9"
+sql "$p9" 'CREATE EXTENSION pg_lag_cause' >/dev/null
+sql "$p9" 'CREATE TABLE t (id integer, v integer)' >/dev/null
+start_standby "$p9" "$base/s9" "$s9"
+wait_in_recovery "$s9"
+# Stream and replay one transaction first: PG 19's current_chunk_start_time is set only when replay
+# has caught up with streamed WAL, and stays NULL on a standby that has streamed nothing yet.
+sql "$p9" 'INSERT INTO t VALUES (0, 0)' >/dev/null
+for _ in $(seq 1 120); do
+    [ "$(q "$s9" 'SELECT count(*) FROM t' 2>/dev/null || true)" = "1" ] && break
+    sleep 0.25
+done
+expect_eq "$(q "$s9" 'SELECT count(*) FROM t')" "1" "S15 the standby replayed the first row"
+if [ "$major_num" -ge 19 ]; then
+    for _ in $(seq 1 40); do
+        [ "$(q "$s9" 'SELECT current_chunk_start_time IS NOT NULL FROM pg_stat_recovery')" = "t" ] && break
+        sleep 0.25
+    done
+fi
+sql "$s9" 'SELECT pg_wal_replay_pause()' >/dev/null
+for _ in $(seq 1 80); do
+    [ "$(q "$s9" 'SELECT pg_get_wal_replay_pause_state()')" = "paused" ] && break
+    sleep 0.25
+done
+sql "$p9" 'INSERT INTO t SELECT g, g FROM generate_series(1, 1000) g' >/dev/null
+wait_lag "$s9"
+expect_eq "$(q "$s9" "SELECT certainty FROM lag_cause() WHERE cause = 'replay is paused'")" \
+    "certain" "S15 a paused replay is certain"
+expect_eq "$(q "$s9" "SELECT count(*) FROM lag_cause() WHERE cause IN ('replay behind receive', 'replay is busy applying WAL')")" \
+    "0" "S15 the pause explains the gap: no unexplained replay row"
+expect_eq "$(q "$s9" "SELECT command FROM lag_cause_command() WHERE cause = 'replay is paused'")" \
+    "SELECT pg_catalog.pg_wal_replay_resume();" "S15 the resume statement is printed"
+expect_eq "$(q "$s9" "SELECT pg_get_wal_replay_pause_state()")" "paused" \
+    "S15 the command was printed, not run: replay is still paused"
+if [ "$major_num" -ge 19 ]; then
+    expect_eq "$(q "$s9" "SELECT evidence LIKE '%replay has been behind since%' FROM lag_cause() WHERE cause = 'replay is paused'")" \
+        "t" "S15 PG 19 says since when replay has been behind"
+else
+    expect_eq "$(q "$s9" "SELECT evidence LIKE '%behind since%' FROM lag_cause() WHERE cause = 'replay is paused'")" \
+        "f" "S15 before PG 19 no behind-since time is invented"
+fi
+sql "$s9" 'SELECT pg_wal_replay_resume()' >/dev/null
+wait_replay "$s9"
+wait_no_finding "$s9" || fail "S15 the resumed standby still reported a finding"
+pass "S15 paused replay"
+stop_clusters
+
+# ---------------------------------------------------------------- P10: S16 paused at a recovery target
+p10=$((57100 + major_num * 10))
+s10=$((p10 + 1))
+start_primary "$base/p10" "$p10"
+sql "$p10" 'CREATE EXTENSION pg_lag_cause' >/dev/null
+sql "$p10" 'CREATE TABLE t (id integer, v integer)' >/dev/null
+"$bindir/pg_basebackup" -h "$socket" -p "$p10" -U postgres -D "$base/s10" -X stream -R -c fast >/dev/null ||
+    fail "S16 pg_basebackup failed"
+sql "$p10" 'INSERT INTO t VALUES (1, 1)' >/dev/null
+target=$(q "$p10" 'SELECT pg_current_wal_insert_lsn()')
+sql "$p10" 'INSERT INTO t SELECT g, g FROM generate_series(2, 1000) g' >/dev/null
+sql "$p10" 'SELECT pg_switch_wal()' >/dev/null
+cat >> "$base/s10/postgresql.conf" <<CONF
+port = $s10
+listen_addresses = ''
+unix_socket_directories = '$socket'
+hot_standby = on
+recovery_target_lsn = '$target'
+recovery_target_action = 'pause'
+CONF
+"$bindir/pg_ctl" -D "$base/s10" -l "$base/s10.log" -w -t 60 start >/dev/null ||
+    fail "S16 the targeted standby did not start"
+clusters+=("$base/s10")
+wait_in_recovery "$s10"
+for _ in $(seq 1 120); do
+    [ "$(q "$s10" 'SELECT pg_get_wal_replay_pause_state()' 2>/dev/null || true)" = "paused" ] && break
+    sleep 0.25
+done
+expect_eq "$(q "$s10" 'SELECT pg_get_wal_replay_pause_state()')" "paused" \
+    "S16 the fixture paused at its recovery target"
+expect_eq "$(q "$s10" "SELECT certainty FROM lag_cause() WHERE cause = 'replay is paused'")" \
+    "certain" "S16 the pause at a target is certain"
+expect_eq "$(q "$s10" "SELECT evidence LIKE '%recovery target set: recovery_target_lsn=%' FROM lag_cause() WHERE cause = 'replay is paused'")" \
+    "t" "S16 the evidence names the recovery target"
+expect_eq "$(q "$s10" "SELECT count(*) FROM lag_cause_command() WHERE cause = 'replay is paused' AND command IS NULL AND cost LIKE '%promotes this standby%'")" \
+    "1" "S16 no resume statement at a recovery target; the cost names the promotion"
+expect_eq "$(q "$s10" 'SELECT pg_is_in_recovery()')" "t" "S16 the node is still a standby"
+pass "S16 paused at a recovery target"
+stop_clusters
+
+# ---------------------------------------------------------------- P11: S17 archive-only standby
+p11=$((57100 + major_num * 10 + 2))
+s11=$((p11 + 1))
+mkdir -p "$base/archive"
+start_primary "$base/p11" "$p11"
+cat >> "$base/p11/postgresql.conf" <<CONF
+archive_mode = on
+archive_command = 'cp %p $base/archive/%f'
+CONF
+"$bindir/pg_ctl" -D "$base/p11" -l "$base/p11.log" -w -t 60 restart >/dev/null ||
+    fail "S17 the archiving primary did not restart"
+sql "$p11" 'CREATE EXTENSION pg_lag_cause' >/dev/null
+"$bindir/pg_basebackup" -h "$socket" -p "$p11" -U postgres -D "$base/s11" -X stream -c fast >/dev/null ||
+    fail "S17 pg_basebackup failed"
+touch "$base/s11/standby.signal"
+cat >> "$base/s11/postgresql.conf" <<CONF
+port = $s11
+listen_addresses = ''
+unix_socket_directories = '$socket'
+hot_standby = on
+primary_conninfo = ''
+restore_command = 'cp $base/archive/%f %p'
+CONF
+"$bindir/pg_ctl" -D "$base/s11" -l "$base/s11.log" -w -t 60 start >/dev/null ||
+    fail "S17 the archive-only standby did not start"
+clusters+=("$base/s11")
+wait_in_recovery "$s11"
+sql "$p11" 'SELECT pg_switch_wal()' >/dev/null
+for _ in $(seq 1 120); do
+    got=$(q "$s11" "SELECT certainty FROM lag_cause() WHERE cause = 'replay is fed from the archive'" 2>/dev/null || true)
+    [ "$got" = "certain" ] && break
+    sleep 0.25
+done
+expect_eq "${got:-}" "certain" "S17 an archive-only standby is named, certain"
+expect_eq "$(q "$s11" "SELECT evidence LIKE '%primary_conninfo is empty%' FROM lag_cause() WHERE cause = 'replay is fed from the archive'")" \
+    "t" "S17 the evidence says primary_conninfo is empty, not its value"
+expect_eq "$(q "$s11" "SELECT count(*) FROM lag_cause() WHERE cause IN ('WAL receiver not streaming', 'replay state not established')")" \
+    "0" "S17 no receiver or missing-state row for a standby that is archive-only by design"
+expect_eq "$(q "$s11" "SELECT count(*) FROM lag_cause_command() WHERE cause = 'replay is fed from the archive' AND command IS NULL")" \
+    "1" "S17 no statement for an archive-fed standby"
+pass "S17 archive-only standby"
+stop_clusters
+
+# ---------------------------------------------------------------- P12: S18 replay waits on a snapshot conflict
+p12=$((57100 + major_num * 10 + 4))
+s12=$((p12 + 1))
+start_primary "$base/p12" "$p12"
+sql "$p12" 'CREATE EXTENSION pg_lag_cause' >/dev/null
+sql "$p12" 'CREATE TABLE t (id integer, v integer) WITH (autovacuum_enabled = off); INSERT INTO t SELECT g, g FROM generate_series(1, 1000) g' >/dev/null
+start_standby "$p12" "$base/s12" "$s12" "max_standby_streaming_delay = '60s'
+hot_standby_feedback = off"
+wait_in_recovery "$s12"
+wait_replay "$s12"
+"${PSQL[@]}" -p "$s12" -d postgres -c \
+    'BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM t; SELECT pg_sleep(30);' \
+    >"$base/reader12.out" 2>"$base/reader12.err" &
+reader_pid=$!
+sleep 1
+sql "$p12" 'DELETE FROM t' >/dev/null
+sql "$p12" 'VACUUM (TRUNCATE false) t' >/dev/null
+sql "$p12" 'INSERT INTO t SELECT g, g FROM generate_series(1, 1000) g' >/dev/null
+got=""
+for _ in $(seq 1 120); do
+    got=$(q "$s12" "SELECT certainty FROM lag_cause() WHERE cause = 'replay waits on a recovery conflict'" 2>/dev/null || true)
+    [ "$got" = "certain" ] && break
+    sleep 0.25
+done
+expect_eq "$got" "certain" "S18 replay waiting on a snapshot conflict is certain"
+expect_eq "$(q "$s12" "SELECT evidence LIKE '%RecoveryConflictSnapshot%' FROM lag_cause() WHERE cause = 'replay waits on a recovery conflict'")" \
+    "t" "S18 the evidence names the startup wait event"
+expect_eq "$(q "$s12" "SELECT count(*) FROM lag_cause() WHERE cause = 'replay behind receive'")" \
+    "0" "S18 the conflict explains the gap: no unexplained replay row"
+expect_eq "$(q "$s12" "SELECT count(*) FROM lag_cause_command() WHERE cause = 'replay waits on a recovery conflict' AND command IS NULL")" \
+    "1" "S18 no statement for a conflict wait"
+if [ "$major_num" -ge 19 ]; then
+    expect_eq "$(q "$s12" "SELECT evidence LIKE '%replay has been behind since%' FROM lag_cause() WHERE cause = 'replay waits on a recovery conflict'")" \
+        "t" "S18 PG 19 says since when replay has been behind"
+fi
+kill "$reader_pid" >/dev/null 2>&1 || true
+wait "$reader_pid" 2>/dev/null || true
+reader_pid=""
+pass "S18 replay waits on a recovery conflict"
 stop_clusters
 
 # ---------------------------------------------------------------- S7 to S10: family fixtures

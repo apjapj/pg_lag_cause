@@ -32,6 +32,10 @@ until a bounded setup exists; it is never skipped silently.
 | S11 | Grants: reader with and without stats visibility | P1 asynchronous standby | the report refuses without `EXECUTE` and marks masked fields | refused, or `not established`, never a guess | yes |
 | S12 | Sibling: `pg_lock_tree` absent, older, current | P1 asynchronous standby | the basic rows are identical and only the expanded fields change state | four states: not installed, not supported, not established, measured | accepted partial for v0.1: absent is proved; older/current need a fixture, and the sibling is optional |
 | S13 | Matrix | all of the above | every case runs on each major it claims | each cell is a pass or a named gap | yes |
+| S15 | Standby: replay paused by `pg_wal_replay_pause()` (0.2.0) | P9 asynchronous standby | the pause is certain, explains the gap, and the resume statement is printed, not run | certain row; `SELECT pg_catalog.pg_wal_replay_resume();`; still paused after the call; on 19 the behind-since time | yes |
+| S16 | Standby: paused at a recovery target (0.2.0) | P10 standby with `recovery_target_lsn` | resuming would end recovery, so no statement | certain row naming the target; no statement; the cost names the promotion | yes |
+| S17 | Standby: archive-only, `primary_conninfo` empty (0.2.0) | P11 archiving primary, standby with `restore_command` | archive feed is certain and is not a stopped receiver | certain row saying `primary_conninfo` is empty (never its value); no receiver or missing-state row | yes |
+| S18 | Standby: replay waits on a snapshot conflict (0.2.0) | P12 standby, repeatable-read reader, `VACUUM` on the primary | the startup wait event names the conflict | certain row naming `RecoveryConflictSnapshot`; no statement; on 19 the behind-since time | yes |
 
 ## What each case asserts
 
@@ -69,7 +73,7 @@ identical in all three.
 
 ## What this list does not prove
 
-The S0 to S6, S11 and S13 cells are run by `ci/scenarios.sh`. S7 to S10 are measured by the external
+The S0 to S6, S11, S13 and S15 to S18 cells are run by `ci/scenarios.sh`. S7 to S10 are measured by the external
 family replication fixtures and recorded in [`s7-s10-evidence.md`](s7-s10-evidence.md); they are not
 rerun by the single-container matrix unless `FAMILY_FIXTURES_DIR` is set. S8 is externally measured
 only and has no in-repo test. S12 is the accepted v0.1 partial described above.

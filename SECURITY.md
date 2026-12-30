@@ -4,7 +4,8 @@
 
 | Version | Supported | Why |
 |---|---|---|
-| 0.1.0 | **yes** | the current tree; the tag decision is still pending |
+| 0.2.0 | **yes** | the current release |
+| 0.1.0 | no | its functions run with the caller's `search_path`; update to 0.2.0 |
 
 Fixes are made on `main` and released as a new version. Released tags are not edited.
 
