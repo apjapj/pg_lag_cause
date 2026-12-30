@@ -1,0 +1,10 @@
+--- a/pg_lag_cause--0.2.0.sql
++++ b/pg_lag_cause--0.2.0.sql
+@@ -69,7 +69,6 @@
+ )
+ LANGUAGE plpgsql
+ STABLE
+-SET search_path = pg_catalog, pg_temp
+ AS $fn$
+ DECLARE
+     lock_tree_state  text;

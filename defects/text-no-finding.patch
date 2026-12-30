@@ -1,0 +1,17 @@
+--- a/pg_lag_cause--0.2.0.sql
++++ b/pg_lag_cause--0.2.0.sql
+@@ -502,13 +502,7 @@
+ STABLE
+ SET search_path = pg_catalog, pg_temp
+ AS $fn$
+-    SELECT coalesce(
+-        (SELECT string_agg(
+-                    format('%s. %s [%s, %s]: %s',
+-                           r.rank, r.cause, r.side, r.certainty, r.detail),
+-                    E'\n' ORDER BY r.rank)
+-           FROM @extschema@.lag_cause() r),
+-        'no finding: this node is caught up');
++    SELECT 'no finding: this node is caught up'::text;
+ $fn$;
+ 
+ CREATE FUNCTION @extschema@.lag_cause_command()
