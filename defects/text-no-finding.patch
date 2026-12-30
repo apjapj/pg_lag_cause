@@ -1,8 +1,8 @@
---- a/pg_lag_cause--0.1.0.sql
-+++ b/pg_lag_cause--0.1.0.sql
-@@ -272,13 +272,7 @@
- LANGUAGE sql
+--- a/pg_lag_cause--0.2.0.sql
++++ b/pg_lag_cause--0.2.0.sql
+@@ -502,13 +502,7 @@
  STABLE
+ SET search_path = pg_catalog, pg_temp
  AS $fn$
 -    SELECT coalesce(
 -        (SELECT string_agg(
@@ -14,4 +14,4 @@
 +    SELECT 'no finding: this node is caught up'::text;
  $fn$;
  
- REVOKE ALL ON FUNCTION @extschema@.lag_cause_lock_tree_state() FROM PUBLIC;
+ CREATE FUNCTION @extschema@.lag_cause_command()

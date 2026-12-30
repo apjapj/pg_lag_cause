@@ -47,6 +47,10 @@ node.
 | standby | **WAL receiver not streaming.** The receiver is stopped, waiting or restarting. | `pg_stat_wal_receiver.status`, last message times | certain |
 | standby | **Replay behind receive.** WAL has arrived and is not replayed. | `pg_last_wal_receive_lsn()` minus `pg_last_wal_replay_lsn()` | cause not established |
 | standby | **Replay is deliberately delayed.** `recovery_min_apply_delay` is set and the receive-replay gap is consistent with it. | the delay from `pg_settings`, receive and replay LSNs | measured configuration; not a fault |
+| standby | **Replay is paused** (0.2.0). `pg_wal_replay_pause()` was called, or replay paused at a recovery target. | `pg_get_wal_replay_pause_state()`, the `recovery_target*` settings | certain |
+| standby | **Replay is fed from the archive** (0.2.0). `restore_command` delivers the WAL, not streaming. | `restore_command`, the startup wait event `RestoreCommand`, whether `primary_conninfo` is empty (never its value) | certain |
+| standby | **Replay waits on a recovery conflict** (0.2.0). The startup process waits for standby queries that conflict with replay. | startup wait event `BufferPin`, `RecoveryConflictSnapshot` or `RecoveryConflictTablespace`, the `max_standby_*_delay` settings | certain at the sample |
+| standby | **Replay is busy applying WAL** (0.2.0). The startup process was applying WAL, not waiting. | no startup wait event, or an `IO` / `LWLock` wait | suspect (one sample) |
 | standby | **Replay conflicts have occurred.** Queries were cancelled to let replay continue. | `pg_stat_database_conflicts` counters | past events; not proof of the current cause |
 | standby | **Long query is a suspect.** A long read transaction can hold replay back. | `pg_stat_activity` age and state | suspect; the log would prove it |
 | either | **Caught up.** | receive and replay LSNs equal, or replay lag zero | no finding |
@@ -54,7 +58,14 @@ node.
 On the primary, rank disconnected first, then network/write, then replay. On the standby, rank a
 confirmed startup lock wait first, then a stopped receiver, then a configured delay (a measured
 setting, not a fault), then replay behind receive, then conflict counters and long-query suspects.
-`lag_cause()` returns the rows; `lag_cause_text()` renders them. An idle standby whose
+A paused replay ranks first and replaces the unexplained receive-replay row; an archive-fed standby
+ranks with the receiver, and a standby that is archive-only by configuration (empty
+`primary_conninfo`) gets no stopped-receiver or missing-state row. A recovery-conflict wait or a busy
+replay replaces the unexplained replay row. On PostgreSQL 19 the standby rows add since when replay
+has been behind, from `pg_stat_recovery.current_chunk_start_time`: the time replay last caught up with
+streamed WAL, the same clock `max_standby_streaming_delay` counts from. It is used only while replay is
+behind receive, is NULL on a standby that has streamed nothing yet (measured on 19.0), and needs
+`pg_read_all_stats`. `lag_cause()` returns the rows; `lag_cause_text()` renders them. An idle standby whose
 `pg_last_xact_replay_timestamp` is old is **not** behind when the LSNs are equal; the tool never uses
 that timestamp alone.
 
@@ -63,7 +74,13 @@ that timestamp alone.
 `lag_cause_command()` returns the least destructive runnable statement, its cost and its note; it never
 runs anything.
 
-- A confirmed startup lock wait and a long standby query that is only a suspect: **not in 0.1.0.**
+- A paused replay (0.2.0): `SELECT pg_catalog.pg_wal_replay_resume();`, certain, when no recovery
+  target is set. With a target set, no statement: replay pauses at the target by default
+  (`recovery_target_action = pause`), and resuming there ends recovery and promotes the standby
+  (read in the PostgreSQL 19 source; S16 proves no statement is printed).
+- An archive-fed standby, a recovery-conflict wait and a busy replay (0.2.0): no statement; the fix
+  is configuration, waiting, or the standby's CPU and disk.
+- A confirmed startup lock wait and a long standby query that is only a suspect: **not in 0.1.0** or 0.2.0.
   No cancel statement is printed. The lock wait is certain and the long query is a suspect, but a
   bounded cancel fixture and an Act decision are later work; cancelling is not a fix for a network or
   replay-I/O cause.
@@ -161,6 +178,23 @@ The v0.2 proposal is the one in the earlier version of this note: `lag_cause_sam
 `lag_cause_prune()` on the primary, the fixed 30-second and 5-minute rungs, the disconnected-slot
 alert, subject `standby <slot> <cause>`, and the family payload and grants. How to cover the
 standby-side cause without writing on the standby is the first v0.2 design question.
+
+## Candidates for 0.3.0
+
+Researched on 2026-12-29 and left out of 0.2.0 on purpose. Each is pure SQL and reads one node.
+
+1. **A sync standby is blocking commits** (primary, 14 and later): backends waiting on `SyncRep`,
+   the `sync_state` of each standby and `synchronous_standby_names`. The fix is a configuration
+   change, so it is printed as advice, not a statement. The most valuable of the four.
+2. **Slow standby disk and cascading standbys** (standby): `pg_stat_wal_receiver` written against
+   flushed LSN, and the upstream host that shows a standby fed by another standby.
+3. **Half-dead connection** (primary): `pg_stat_replication.reply_time` older than about twice
+   `wal_receiver_status_interval`, or a walsender stuck in `catchup`.
+4. **Replay limited by disk speed** (15 and 16 and later): `pg_stat_recovery_prefetch` and the
+   startup process's I/O in `pg_stat_io`. Counters need two samples, so this waits for history.
+
+Also still later: Detect and Review (history and alerts), below, and a cancel statement for a session
+that blocks replay with a lock.
 
 ## Stages
 

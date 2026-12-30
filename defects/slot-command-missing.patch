@@ -1,6 +1,6 @@
---- a/pg_lag_cause--0.1.0.sql
-+++ b/pg_lag_cause--0.1.0.sql
-@@ -316,7 +316,7 @@
+--- a/pg_lag_cause--0.2.0.sql
++++ b/pg_lag_cause--0.2.0.sql
+@@ -548,7 +548,7 @@
                INTO slot_command
                FROM pg_replication_slots
               WHERE slot_type = 'physical' AND NOT active;

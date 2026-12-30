@@ -13,7 +13,7 @@ help, it prints that statement with its cost; it never runs anything.
   superuser. Reading needs `EXECUTE` on its functions; `pg_read_all_stats` is optional and fills in
   other sessions' details, and rows it would need say `not measured` without it.
 - A complete answer can need a run on both nodes. It never connects from one node to the other.
-- Status: 0.1.0, the first public release.
+- Status: 0.2.0. It pins every function's `search_path`; 0.1.0 is no longer supported.
 
 ## Example
 
@@ -35,7 +35,7 @@ SELECT command, cost, detail FROM lag_cause_command();
 
 ```text
 -[ RECORD 1 ]----------------------------------------------------------------------------------------------------------------------------------------------
-command | SELECT pg_drop_replication_slot('reporting_replica');
+command | SELECT pg_catalog.pg_drop_replication_slot('reporting_replica');
 cost    | dropping the slot is safe only if the standby will not return; the standby must be rebuilt from a fresh base backup, and its retained WAL is released
 detail  | the slot is inactive and no walsender is connected; restart the standby, or use this statement only if it is gone for good
 ```
@@ -52,15 +52,23 @@ On the primary:
 
 On the standby:
 
+- replay is paused, with the resume statement, but none when a recovery target is set, because
+  resuming there ends recovery and promotes the standby;
+- replay is fed from the archive (`restore_command`), not streaming;
 - replay is deliberately delayed (`recovery_min_apply_delay`);
 - replay blocked by a lock, with the session that holds it;
+- replay waiting on a recovery conflict with standby queries, or busy applying WAL (a suspect), from
+  the startup process's wait event;
 - a long query as a suspect, and recovery conflicts that have occurred;
 - the WAL receiver not streaming, including a receiver that says `streaming` but has gone quiet;
 - replay behind receive.
 
+On PostgreSQL 19 the standby rows also say since when replay has been behind (from
+`pg_stat_recovery`), and whether that is longer than `max_standby_streaming_delay`.
+
 When a reading is masked by missing privileges, or the replay state cannot be read, a row says so
-instead of reporting the standby as caught up. A command is printed only for the inactive slot; a
-suspect or unproved cause gets no command.
+instead of reporting the standby as caught up. A command is printed only for the inactive slot and
+a paused replay with no recovery target; a suspect or unproved cause gets no command.
 
 ## Install
 
@@ -109,6 +117,10 @@ pg_lag_cause is one of a family of small, pure-SQL PostgreSQL extensions. Each o
 | [pg_slow_cause](https://github.com/apjapj/pg_slow_cause) | What in this plan is making the query slow? |
 | [pg_wal_pressure](https://github.com/apjapj/pg_wal_pressure) | Why is WAL piling up? |
 | **pg_lag_cause** (this extension) | Why is the standby behind? |
+| [pg_upgrade_ready](https://github.com/apjapj/pg_upgrade_ready) | What will break when I upgrade? |
+| [pg_privilege_drift](https://github.com/apjapj/pg_privilege_drift) | Who can do more than they should? |
+| [pg_connection_cause](https://github.com/apjapj/pg_connection_cause) | Who is using all the connections? |
+| [pg_corruption_scope](https://github.com/apjapj/pg_corruption_scope) | What is damaged, and how far does it go? |
 
 The current list, the shared alert format and the reference listener are in [pg_incident_watch](https://github.com/apjapj/pg_incident_watch). That repository also has the script that installs the extensions together in one database and runs their tests.
 <!-- END family section -->

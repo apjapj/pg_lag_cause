@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# vendored from the extension template at bd86c2411bee; do not edit here.
+# vendored from the extension template at aef055d86ed9; do not edit here.
 # Edit the template and re-run its sync.sh for this repository.
-# template-sha256: 6d277e3d0e39773b1f129e4ade983ec01d0399161a2b1bc96192f000078d3a85
+# template-sha256: d837e8c4ea240d1a9a087afcf6536ea6899016a985bc53c4fd145d6fb0c813f8
 # ci/in-container.sh: run the matrix inside a pg-test container, with no Docker and no image pull.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -79,6 +79,14 @@ if ls defects/*.patch >/dev/null 2>&1; then
     fi
 fi
 if [ -f ci/repo-hooks.sh ]; then PGREG_MODE=container PGREG_EXT=pg_lag_cause ./ci/repo-hooks.sh checks || fail=1; fi
+
+# Planted binding: plant operators and functions in the install schema, install and update, and fail
+# if anything the extension created depends on a plant (ci/check-planted-binding.sh). It takes
+# seconds (pg_lock_tree install and update: 5 s on PG 19), so it runs on every major; PLANT_MAJORS
+# narrows it.
+for m in ${PLANT_MAJORS:-$major}; do
+    if [ "$m" = "$major" ] && [ -x ci/check-planted-binding.sh ]; then ./ci/check-planted-binding.sh || fail=1; fi
+done
 
 psql -X -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_lag_cause" >/dev/null
 left=$(psql -X -tAc "SELECT count(*) FROM pg_extension WHERE extname = 'pg_lag_cause'")
